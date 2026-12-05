@@ -260,6 +260,22 @@ const CATEGORY_EMAIL = {
 };
 
 const PAYMENT_REMINDER_SUBJECT = "Urgent: Final deadline to submit your internship fee proof";
+// Editable default body for the payment-proof reminder. {{first_name}}, {{hours}} and {{deadline}}
+// are filled in per recipient by /api/email/payment-proof-reminder when an admin edits & sends.
+const PAYMENT_REMINDER_MESSAGE = `Hi {{first_name}},
+
+Our records show that we still have not received your internship fee payment proof. The original deadline was the end of Week 3.
+
+As a final courtesy, you have {{hours}} hours from this email, until {{deadline}}, to complete the payment and upload valid proof in Portal → Profile.
+
+After this grace period, accounts that still have no payment proof will be automatically removed by the portal's enforcement agent, without another individual warning or a separate manual review for each account.
+
+Because the requirement and original deadline were communicated at the start of the internship, the administration cannot guarantee reinstatement or accept responsibility for access removed because proof was not submitted on time.
+
+If you have already paid, upload the proof immediately. If you believe this notice is incorrect, reply before the grace period ends.
+
+Regards,
+ZeroDay Reapers`;
 
 export default function AdminPanel({ onBack, me, setMe, online: externalOnline }) {
   const [domains, setDomains] = useState([]);
@@ -358,6 +374,8 @@ export default function AdminPanel({ onBack, me, setMe, online: externalOnline }
   const [emailRecipients, setEmailRecipients] = useState([]);
   const [paymentReminderOpen, setPaymentReminderOpen] = useState(false);
   const [paymentReminderHours, setPaymentReminderHours] = useState(48);
+  const [paymentReminderSubject, setPaymentReminderSubject] = useState(PAYMENT_REMINDER_SUBJECT);
+  const [paymentReminderMessage, setPaymentReminderMessage] = useState(PAYMENT_REMINDER_MESSAGE);
   const [paymentReminderOpenedAt, setPaymentReminderOpenedAt] = useState(0);
   const [paymentReminderSending, setPaymentReminderSending] = useState(false);
   const [paymentReminderExcluded, setPaymentReminderExcluded] = useState(() => new Set());
@@ -1401,6 +1419,8 @@ export default function AdminPanel({ onBack, me, setMe, online: externalOnline }
     }
     setPaymentReminderExcluded(new Set());
     setPaymentReminderOpenedAt(Date.now());
+    setPaymentReminderSubject(PAYMENT_REMINDER_SUBJECT);
+    setPaymentReminderMessage(PAYMENT_REMINDER_MESSAGE);
     setPaymentReminderOpen(true);
   }
   function togglePaymentReminderRecipient(userId) {
@@ -1422,6 +1442,8 @@ export default function AdminPanel({ onBack, me, setMe, online: externalOnline }
         body: JSON.stringify({
           graceHours: paymentReminderHours,
           recipientIds: selectedPaymentReminderRecipients.map((recipient) => recipient.id),
+          subject: paymentReminderSubject.trim(),
+          message: paymentReminderMessage,
         }),
       });
       const result = await res.json().catch(() => ({}));
@@ -3964,8 +3986,8 @@ export default function AdminPanel({ onBack, me, setMe, online: externalOnline }
               <div className="w-full max-w-3xl max-h-[90vh] overflow-y-auto border border-[#38bdf8]/40 bg-ink-950 rounded-sm p-6 space-y-5" onClick={(e) => e.stopPropagation()}>
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <h3 id="payment-reminder-title" className="font-mono text-lg text-white">Preview payment-proof reminder</h3>
-                    <p className="font-mono text-[11px] text-neutral-500 mt-1">Nothing is sent until you confirm below.</p>
+                    <h3 id="payment-reminder-title" className="font-mono text-lg text-white">Payment-proof reminder</h3>
+                    <p className="font-mono text-[11px] text-neutral-500 mt-1">Edit the email below — nothing is sent until you confirm.</p>
                   </div>
                   <button onClick={() => !paymentReminderSending && setPaymentReminderOpen(false)} aria-label="Close" className="text-neutral-500 hover:text-white text-2xl leading-none">×</button>
                 </div>
@@ -3986,21 +4008,17 @@ export default function AdminPanel({ onBack, me, setMe, online: externalOnline }
                   </div>
                 </div>
 
-                <div className="border border-neutral-800 bg-black/30 rounded-sm p-4 space-y-3 text-sm text-neutral-300 leading-relaxed">
+                <div className="space-y-3">
                   <div>
-                    <span className="font-mono text-[10px] uppercase tracking-widest text-neutral-500">Subject</span>
-                    <p className="text-white font-semibold mt-1">{PAYMENT_REMINDER_SUBJECT}</p>
+                    <label className="block font-mono text-[10px] uppercase tracking-widest text-neutral-500 mb-1">Subject</label>
+                    <input className={input + " w-full"} value={paymentReminderSubject} onChange={(e) => setPaymentReminderSubject(e.target.value)} />
                   </div>
-                  <div className="border-t border-neutral-800 pt-3 space-y-3">
-                    <p>Hi <span className="text-[#38bdf8]">[First name]</span>,</p>
-                    <p>Our records show that we still have not received your internship fee payment proof. The original deadline was the end of Week 3.</p>
-                    <p className="border-l-4 border-amber-400 bg-amber-400/10 px-3 py-2">
-                      As a final courtesy, you have <strong className="text-white">{paymentReminderHours} hours from this email</strong>, until approximately <strong className="text-white">{estimatedDeadline} PKT</strong>, to complete the payment and upload valid proof in <strong className="text-white">Portal → Profile</strong>.
+                  <div>
+                    <label className="block font-mono text-[10px] uppercase tracking-widest text-neutral-500 mb-1">Message</label>
+                    <textarea rows={12} className={input + " w-full resize-y"} value={paymentReminderMessage} onChange={(e) => setPaymentReminderMessage(e.target.value)} />
+                    <p className="font-mono text-[10px] text-neutral-500 mt-1 leading-relaxed">
+                      Filled in per recipient: <span className="text-amber-300">{"{{first_name}}"}</span>, <span className="text-amber-300">{"{{hours}}"}</span> ({paymentReminderHours}), <span className="text-amber-300">{"{{deadline}}"}</span> (~{estimatedDeadline} PKT). The ZeroDay Reapers layout is added automatically and links are made clickable.
                     </p>
-                    <p>After this grace period, accounts that still have no payment proof will be automatically removed by the portal&apos;s enforcement agent, without another individual warning or a separate manual review for each account.</p>
-                    <p>Because the requirement and original deadline were communicated at the start of the internship, the administration cannot guarantee reinstatement or accept responsibility for access removed because proof was not submitted on time.</p>
-                    <p>If you have already paid, upload the proof immediately. If you believe this notice is incorrect, reply before the grace period ends.</p>
-                    <p>Regards,<br />ZeroDay Reapers</p>
                   </div>
                 </div>
 
