@@ -33,6 +33,14 @@ function shell(inner) {
   </div>`;
 }
 
+// Render an admin-edited plain-text message into the branded shell: escape, auto-link bare URLs,
+// blank line -> new paragraph, single newline -> <br>. Used only for the admin override path below.
+function renderBody(message) {
+  const linked = esc(message).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" style="color:#e10600">$1</a>');
+  const paras = linked.split(/\n{2,}/).map((p) => `<p>${p.replace(/\n/g, "<br>")}</p>`).join("");
+  return shell(paras);
+}
+
 function acceptEmail(first, domain) {
   const track = domain ? ` for the <b>${esc(domain)}</b> track` : "";
   return {
@@ -82,7 +90,7 @@ export async function POST(req) {
   const { data: prof } = await sb.from("profiles").select("role").eq("id", user.id).single();
   if (prof?.role !== "admin") return NextResponse.json({ error: "Forbidden" }, { status: 403 });
 
-  const { id, decision } = await req.json().catch(() => ({}));
+  const { id, decision, subject, message } = await req.json().catch(() => ({}));
   if (!id || !["accepted", "rejected"].includes(decision)) {
     return NextResponse.json({ error: "id and decision (accepted|rejected) required" }, { status: 400 });
   }
@@ -100,8 +108,21 @@ export async function POST(req) {
 
   // Email the applicant (accept or reject).
   const first = (row.name || "there").trim().split(/\s+/)[0] || "there";
-  const { subject, html } = decision === "accepted" ? acceptEmail(first, row.domain) : rejectEmail(first, row.domain);
-  const r = await sendEmail(row.email, subject, html);
+  // Optional admin-authored override: lets an admin edit the email before sending. Falls back to the
+  // branded default template when no override is supplied. Caller is already verified admin above.
+  let outSubject, outHtml;
+  if (typeof subject === "string" && subject.trim() && typeof message === "string" && message.trim()) {
+    if (subject.length > 200 || message.length > 5000) {
+      return NextResponse.json({ error: "subject or message too long" }, { status: 400 });
+    }
+    outSubject = subject.trim();
+    outHtml = renderBody(message);
+  } else {
+    const def = decision === "accepted" ? acceptEmail(first, row.domain) : rejectEmail(first, row.domain);
+    outSubject = def.subject;
+    outHtml = def.html;
+  }
+  const r = await sendEmail(row.email, outSubject, outHtml);
 
   return NextResponse.json({ ok: true, decision, emailed: !!r.ok });
 }
