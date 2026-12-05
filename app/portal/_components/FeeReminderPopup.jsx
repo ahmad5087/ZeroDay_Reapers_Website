@@ -57,6 +57,13 @@ export default function FeeReminderPopup({ me, onGoToProfile }) {
   if (!open) return null;
 
   const week = internshipWeek(cohortStart, me?.created_at);
+  // An admin-granted grace period (migration 133) gives the intern extra time to pay — show the extended
+  // deadline instead of the "before Week 2" copy. They're still unpaid; this is just a later due date.
+  const graceAt = me?.fee_grace_until ? new Date(me.fee_grace_until).getTime() : null;
+  const graceActive = graceAt != null && graceAt > Date.now();
+  const graceLabel = graceActive
+    ? new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Karachi", day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(graceAt) + " PKT"
+    : null;
 
   function close(save) {
     try {
@@ -82,15 +89,31 @@ export default function FeeReminderPopup({ me, onGoToProfile }) {
         </div>
 
         <div className="mt-4 text-sm text-neutral-300 leading-relaxed space-y-2">
-          <p>
-            Submit your internship fee <span className="text-white font-bold">before the Week 2 task</span> —{" "}
-            <span className="text-white font-bold">PKR 1,000</span> (Pakistan) or{" "}
-            <span className="text-white font-bold">$5 USD</span> (international).
-          </p>
-          <p className="text-[12px] text-neutral-400 bg-black/40 border-l-2 border-amber-500 rounded-r-sm p-3">
-            ⚠️ Week 1 is free, but <span className="text-red-400 font-semibold">Week 2 onward stays locked</span>{" "}
-            until you upload your payment proof.
-          </p>
+          {graceActive ? (
+            <>
+              <p>
+                You&apos;ve been given <span className="text-white font-bold">extra time</span> to pay your internship fee —{" "}
+                <span className="text-white font-bold">PKR 1,000</span> (Pakistan) or{" "}
+                <span className="text-white font-bold">$5 USD</span> (international).
+              </p>
+              <p className="text-[12px] text-neutral-300 bg-black/40 border-l-2 border-amber-400 rounded-r-sm p-3">
+                ⏳ Your fee is now due by <span className="text-amber-300 font-semibold">{graceLabel}</span>. Week 2 onward
+                stays unlocked until then — pay before the deadline to keep your access.
+              </p>
+            </>
+          ) : (
+            <>
+              <p>
+                Submit your internship fee <span className="text-white font-bold">before the Week 2 task</span> —{" "}
+                <span className="text-white font-bold">PKR 1,000</span> (Pakistan) or{" "}
+                <span className="text-white font-bold">$5 USD</span> (international).
+              </p>
+              <p className="text-[12px] text-neutral-400 bg-black/40 border-l-2 border-amber-500 rounded-r-sm p-3">
+                ⚠️ Week 1 is free, but <span className="text-red-400 font-semibold">Week 2 onward stays locked</span>{" "}
+                until you upload your payment proof.
+              </p>
+            </>
+          )}
         </div>
 
         <div className="mt-4 space-y-2">
