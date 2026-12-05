@@ -1,5 +1,8 @@
 # Weekly version updates for the main app, portfolio, and GitHub Actions.
 # Routine npm updates are grouped, while major updates remain separate for review.
+# Security updates are grouped too (one combined PR per ecosystem) so they can clear
+# the tree-wide `osv` gate — ungrouped, each advisory opens its own PR that fails OSV
+# because the OTHER advisories in the lockfile are still present.
 version: 2
 updates:
   - package-ecosystem: "npm"
@@ -12,6 +15,9 @@ updates:
         applies-to: version-updates
         patterns: ["*"]
         update-types: ["minor", "patch"]
+      app-security:
+        applies-to: security-updates
+        patterns: ["*"]
   - package-ecosystem: "npm"
     directory: "/portfolio"
     schedule:
@@ -23,6 +29,9 @@ updates:
         patterns: ["*"]
         exclude-patterns: ["lucide-react"]
         update-types: ["minor", "patch"]
+      portfolio-security:
+        applies-to: security-updates
+        patterns: ["*"]
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
