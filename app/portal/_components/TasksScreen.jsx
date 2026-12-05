@@ -391,7 +391,10 @@ export default function TasksScreen({ me, onBack }) {
               const prereqBlocked = !scheduled && prereqLocked && !sub;
               // Internship-fee hard gate: Week 1 is free, but from Week 2 onward an intern's fee must be
               // ADMIN-CONFIRMED before they can upload (also enforced server-side, migration 132).
-              const feeRequired = Number(t.week) >= 2 && !me?.payment_confirmed;
+              // An admin-granted grace window (migration 133) unlocks Week 2+ until fee_grace_until even
+              // though the fee isn't confirmed — the intern simply has extra time to pay.
+              const feeGraceActive = !!me?.fee_grace_until && nowMs < new Date(me.fee_grace_until).getTime();
+              const feeRequired = Number(t.week) >= 2 && !me?.payment_confirmed && !feeGraceActive;
               // Proof uploaded but not yet confirmed — show a "waiting for review" state, not "pay now".
               const feeAwaitingConfirm = feeRequired && !!me?.payment_proof_url;
               const canUpload = !approvedLocked && !submitLocked && !prereqBlocked && !feeRequired;
@@ -533,6 +536,11 @@ export default function TasksScreen({ me, onBack }) {
                   )}
 
                   <div className="mt-4 flex items-center gap-3 flex-wrap">
+                    {feeGraceActive && Number(t.week) >= 2 && !me?.payment_confirmed && (
+                      <span className="w-full font-mono text-[11px] text-amber-300 bg-amber-400/10 border-l-2 border-amber-400 px-3 py-1.5 rounded-r-sm" title="An admin extended your fee deadline. Pay before this time or Week 2+ re-locks.">
+                        ⏳ Fee deadline extended — you have until {fmtLocalAndPKT(me.fee_grace_until)} to pay. Week 2+ stays unlocked until then.
+                      </span>
+                    )}
                     {canUpload ? (
                       <label className="cursor-pointer font-mono text-xs uppercase tracking-widest btn-neon px-4 py-2 rounded-sm hover:bg-blood-glow transition">
                         <input type="file" accept=".pdf,application/pdf" className="hidden"

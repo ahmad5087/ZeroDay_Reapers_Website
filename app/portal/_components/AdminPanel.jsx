@@ -259,6 +259,10 @@ const CATEGORY_EMAIL = {
   },
 };
 
+// Format a timestamptz/ISO string as a compact PKT label for the fee-grace UI.
+const fmtPkt = (iso) =>
+  iso ? new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Karachi", day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(iso)) + " PKT" : "";
+
 const PAYMENT_REMINDER_SUBJECT = "Urgent: Final deadline to submit your internship fee proof";
 // Editable default body for the payment-proof reminder. {{first_name}}, {{hours}} and {{deadline}}
 // are filled in per recipient by /api/email/payment-proof-reminder when an admin edits & sends.
@@ -376,6 +380,8 @@ export default function AdminPanel({ onBack, me, setMe, online: externalOnline }
   const [paymentReminderHours, setPaymentReminderHours] = useState(48);
   const [paymentReminderSubject, setPaymentReminderSubject] = useState(PAYMENT_REMINDER_SUBJECT);
   const [paymentReminderMessage, setPaymentReminderMessage] = useState(PAYMENT_REMINDER_MESSAGE);
+  const [graceModal, setGraceModal] = useState(null); // { id, name, date, time, current } | null — fee grace editor
+  const [graceBusy, setGraceBusy] = useState(false);
   const [paymentReminderOpenedAt, setPaymentReminderOpenedAt] = useState(0);
   const [paymentReminderSending, setPaymentReminderSending] = useState(false);
   const [paymentReminderExcluded, setPaymentReminderExcluded] = useState(() => new Set());
@@ -981,7 +987,7 @@ export default function AdminPanel({ onBack, me, setMe, online: externalOnline }
 
   async function loadMembers() {
     const { data } = await supabase.from("profiles")
-      .select("id,display_name,full_name,gender,email,role,banned,domain_id,timeout_until,status,payment_proof_url,payment_proof_submitted_at,payment_confirmed,is_alumni,ram,is_founder,country,dial_code,phone,discord_username,linkedin_url,cv_key,cv_name,member_id,is_best_intern,certificate_key,lor_key,created_at")
+      .select("id,display_name,full_name,gender,email,role,banned,domain_id,timeout_until,status,payment_proof_url,payment_proof_submitted_at,payment_confirmed,fee_grace_until,is_alumni,ram,is_founder,country,dial_code,phone,discord_username,linkedin_url,cv_key,cv_name,member_id,is_best_intern,certificate_key,lor_key,created_at")
       .order("created_at", { ascending: true });
     setMembers(data || []);
   }
@@ -1691,6 +1697,43 @@ export default function AdminPanel({ onBack, me, setMe, online: externalOnline }
     const { error } = await supabase.rpc("admin_set_payment_confirmed", { target: userId, confirmed });
     if (error) return setErr(error.message);
     setOk(confirmed ? `Fee confirmed for ${name}.` : `Fee confirmation revoked for ${name}.`);
+    loadMembers();
+  }
+  // Fee grace (migration 133): give an intern extra time to pay. Opens a modal prefilled from any current
+  // grace; date + time are read as PKT (UTC+5) and stored as a timestamptz. `until: null` clears it.
+  function openGrace(m) {
+    setErr(""); setOk("");
+    let date = "", time = "23:59";
+    if (m.fee_grace_until) {
+      const d = new Date(m.fee_grace_until);
+      date = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Karachi", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+      time = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Karachi", hour: "2-digit", minute: "2-digit", hour12: false }).format(d);
+    }
+    setGraceModal({ id: m.id, name: m.display_name || m.full_name || "this intern", date, time, current: m.fee_grace_until || null });
+  }
+  async function saveGrace() {
+    if (!graceModal) return;
+    const { id, name, date, time } = graceModal;
+    if (!date) return setErr("Pick a date for the grace period.");
+    const until = `${date}T${time || "23:59"}:00+05:00`; // chosen date + time, interpreted as PKT (UTC+5, no DST)
+    if (Number.isNaN(new Date(until).getTime())) return setErr("That date/time isn't valid.");
+    setGraceBusy(true); setErr(""); setOk("");
+    const { error } = await supabase.rpc("admin_set_fee_grace", { target: id, until });
+    setGraceBusy(false);
+    if (error) return setErr(error.message);
+    setOk(`Fee grace for ${name} set to ${fmtPkt(until)}.`);
+    setGraceModal(null);
+    loadMembers();
+  }
+  async function clearGrace() {
+    if (!graceModal) return;
+    const { id, name } = graceModal;
+    setGraceBusy(true); setErr(""); setOk("");
+    const { error } = await supabase.rpc("admin_set_fee_grace", { target: id, until: null });
+    setGraceBusy(false);
+    if (error) return setErr(error.message);
+    setOk(`Fee grace cleared for ${name}.`);
+    setGraceModal(null);
     loadMembers();
   }
   async function cleanup75Days() {
@@ -2743,6 +2786,21 @@ export default function AdminPanel({ onBack, me, setMe, online: externalOnline }
                               Confirm fee
                             </button>
                           )}
+                          {(() => {
+                            const active = m.fee_grace_until && new Date(m.fee_grace_until).getTime() > Date.now();
+                            return (
+                              <button
+                                type="button"
+                                onClick={() => openGrace(m)}
+                                title={active ? `Fee grace until ${fmtPkt(m.fee_grace_until)} — Week 2+ unlocked until then. Click to edit or clear.` : "Grant extra time to pay — unlocks Week 2+ until a date you set"}
+                                className={active
+                                  ? "text-[11px] uppercase tracking-wider bg-amber-400/20 border border-amber-400 text-amber-300 px-2.5 py-1 rounded-sm font-bold hover:opacity-80 transition"
+                                  : "text-[11px] uppercase tracking-wider border border-neutral-600 text-neutral-400 px-2.5 py-1 rounded-sm hover:border-amber-400 hover:text-amber-300 transition font-semibold"}
+                              >
+                                {active ? `⏳ Grace: ${fmtPkt(m.fee_grace_until)}` : "+ Grace"}
+                              </button>
+                            );
+                          })()}
                         </div>
                       )}
                     </td>
@@ -4193,6 +4251,39 @@ export default function AdminPanel({ onBack, me, setMe, online: externalOnline }
                   </button>
                 </div>
               )}
+            </div>
+          </div>
+        )}
+
+        {graceModal && (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4" onClick={() => !graceBusy && setGraceModal(null)}>
+            <div className="w-full max-w-md border border-amber-500/40 bg-ink-950 rounded-sm p-6 space-y-4" onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-center justify-between">
+                <h3 className="font-mono text-sm uppercase tracking-widest text-white">⏳ Fee grace — {graceModal.name}</h3>
+                <button onClick={() => !graceBusy && setGraceModal(null)} className="font-mono text-xs text-neutral-500 hover:text-blood">✕</button>
+              </div>
+              <p className="font-mono text-[11px] text-neutral-500 leading-relaxed">
+                Give this intern extra time to pay. Week&nbsp;2+ submissions unlock until the date &amp; time below (PKT). They&apos;re still counted as unpaid — the fee stays due — and the gate re-locks afterwards unless you confirm the fee by then.
+              </p>
+              <div className="flex gap-2">
+                <div className="flex-1">
+                  <label className="block font-mono text-[10px] uppercase tracking-widest text-neutral-500 mb-1">Date</label>
+                  <input type="date" className={input + " w-full"} value={graceModal.date} onChange={(e) => setGraceModal((g) => ({ ...g, date: e.target.value }))} />
+                </div>
+                <div className="w-28">
+                  <label className="block font-mono text-[10px] uppercase tracking-widest text-neutral-500 mb-1">Time (PKT)</label>
+                  <input type="time" className={input + " w-full"} value={graceModal.time} onChange={(e) => setGraceModal((g) => ({ ...g, time: e.target.value }))} />
+                </div>
+              </div>
+              <div className="flex items-center justify-between gap-2 pt-1">
+                {graceModal.current ? (
+                  <button onClick={clearGrace} disabled={graceBusy} className="font-mono text-[11px] uppercase tracking-widest border border-blood/50 text-blood px-3 py-2 rounded-sm hover:bg-blood hover:text-ink-950 transition disabled:opacity-50">Clear grace</button>
+                ) : <span />}
+                <div className="flex items-center gap-2">
+                  <button onClick={() => setGraceModal(null)} disabled={graceBusy} className="font-mono text-[11px] uppercase tracking-widest border border-neutral-700 text-neutral-300 px-3 py-2 rounded-sm hover:border-neutral-500 transition disabled:opacity-50">Cancel</button>
+                  <button onClick={saveGrace} disabled={graceBusy || !graceModal.date} className="font-mono text-[11px] uppercase tracking-widest bg-amber-400/20 border border-amber-400 text-amber-300 px-4 py-2 rounded-sm hover:bg-amber-400 hover:text-ink-950 transition font-bold disabled:opacity-50">{graceBusy ? "Saving…" : "Save grace"}</button>
+                </div>
+              </div>
             </div>
           </div>
         )}
