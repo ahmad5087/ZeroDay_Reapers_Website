@@ -69,6 +69,24 @@ function reminderHtml(firstName, graceHours, deadline) {
   </div>`;
 }
 
+// Render an admin-edited plain-text message (per recipient) into the branded shell. Interpolates the
+// {{first_name}}, {{hours}} and {{deadline}} tokens, escapes, auto-links bare URLs, and turns blank
+// lines into paragraphs. Used only for the optional admin override path below.
+function renderOverride(firstName, message, graceHours, deadline) {
+  const filled = String(message)
+    .replace(/\{\{\s*first_name\s*\}\}/gi, firstName || "there")
+    .replace(/\{\{\s*hours\s*\}\}/gi, String(graceHours))
+    .replace(/\{\{\s*deadline\s*\}\}/gi, deadlineLabel(deadline));
+  const linked = esc(filled).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" style="color:#e10600">$1</a>');
+  const paras = linked.split(/\n{2,}/).map((p) => `<p style="margin:0 0 14px">${p.replace(/\n/g, "<br>")}</p>`).join("");
+  return `<div style="font-family:Segoe UI,Arial,sans-serif;max-width:600px;margin:0 auto;color:#171717;line-height:1.65">
+    <div style="background:#050505;padding:20px 24px;border-radius:10px 10px 0 0">
+      <span style="font-family:Consolas,monospace;letter-spacing:2px;color:#fff;font-size:14px">ZERO<span style="color:#e10600">DAY</span> REAPERS</span>
+    </div>
+    <div style="border:1px solid #e5e5e5;border-top:0;border-radius:0 0 10px 10px;padding:24px">${paras}</div>
+  </div>`;
+}
+
 export async function POST(req) {
   const admin = await getAdmin(req);
   if (!admin) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
@@ -86,6 +104,15 @@ export async function POST(req) {
   const recipientIds = [...new Set(body.recipientIds)];
   if (recipientIds.some((id) => typeof id !== "string" || !PROFILE_ID_PATTERN.test(id))) {
     return NextResponse.json({ error: "recipientIds contains an invalid profile ID" }, { status: 400 });
+  }
+
+  // Optional admin-authored override of the subject/body (edit before sending). Falls back to the
+  // default template when either is blank. Per-recipient tokens are interpolated by renderOverride.
+  const customSubject = typeof body.subject === "string" ? body.subject.trim() : "";
+  const customMessage = typeof body.message === "string" ? body.message : "";
+  const useOverride = Boolean(customSubject) && Boolean(customMessage.trim());
+  if (useOverride && (customSubject.length > 200 || customMessage.length > 5000)) {
+    return NextResponse.json({ error: "subject or message too long" }, { status: 400 });
   }
 
   // Recheck eligibility at send time, then intersect it with the admin's explicit selection. A
@@ -119,7 +146,9 @@ export async function POST(req) {
     const batch = recipients.slice(i, i + concurrency);
     const results = await Promise.all(batch.map((recipient) => {
       const firstName = (recipient.full_name || recipient.display_name || "there").trim().split(/\s+/)[0];
-      return sendEmail(recipient.email, SUBJECT, reminderHtml(firstName, graceHours, deadline));
+      const subject = useOverride ? customSubject : SUBJECT;
+      const html = useOverride ? renderOverride(firstName, customMessage, graceHours, deadline) : reminderHtml(firstName, graceHours, deadline);
+      return sendEmail(recipient.email, subject, html);
     }));
     sent += results.filter((result) => result.ok).length;
   }
@@ -135,7 +164,7 @@ export async function POST(req) {
   return NextResponse.json({
     ok: failed === 0,
     ...(failed === total && { error: "All reminder emails failed to send" }),
-    subject: SUBJECT,
+    subject: useOverride ? customSubject : SUBJECT,
     graceHours,
     deadline: deadline.toISOString(),
     sent,
