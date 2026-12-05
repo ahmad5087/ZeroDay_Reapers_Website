@@ -547,7 +547,7 @@ export default function TasksScreen({ me, onBack }) {
                       <span title={feeAwaitingConfirm
                         ? "Your fee proof is uploaded and awaiting admin confirmation — Week 2 onward unlocks once it's approved."
                         : "Submit your internship fee (PKR 1,000 for Pakistan / $5 USD international) and upload the proof on your Profile. Week 2 onward unlocks once an admin confirms it. Week 1 is free."} className="font-mono text-xs uppercase tracking-widest border border-amber-500/50 text-amber-400 px-4 py-2 rounded-sm">
-                        {feeAwaitingConfirm ? "🔒 Fee awaiting confirmation" : "🔒 Pay the internship fee to unlock"}
+                        {feeAwaitingConfirm ? "🔒 Fee pending confirmation" : "🔒 Fee not submitted"}
                       </span>
                     ) : prereqBlocked ? (
                       <span className="font-mono text-xs uppercase tracking-widest border border-neutral-700 text-neutral-400 px-4 py-2 rounded-sm" title="Submit your earlier weeks first.">
