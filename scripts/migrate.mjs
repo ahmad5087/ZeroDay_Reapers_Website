@@ -19,17 +19,21 @@
 //                          With neither, baselines ALL known migrations (DB assumed fully current).
 //
 // TARGET DATABASE (never production unless you mean it)
-//   Pass  --db "postgresql://postgres.<ref>:<pwd>@aws-0-<region>.pooler.supabase.com:5432/postgres"
-//   or set DB_URL / DATABASE_URL. Use the STAGING Session-pooler string (STAGING.md Step 1.3).
-//   If .env.local has ZDR_PROD_SUPABASE_URL and the target ref matches it, `up`/`baseline` refuse
-//   unless you also pass --prod-confirm.
+//   Easiest: put your Session-pooler strings (STAGING.md Step 1.3) in .env.local (gitignored):
+//     STAGING_DB_URL=postgresql://postgres.<staging-ref>:<pwd>@aws-0-<region>.pooler.supabase.com:5432/postgres
+//     PROD_DB_URL=postgresql://postgres.<prod-ref>:<pwd>@aws-0-<region>.pooler.supabase.com:5432/postgres
+//   The runner then targets STAGING by default; add --prod-confirm to target PRODUCTION.
+//   Override anytime with --db "postgresql://..." (or DB_URL / DATABASE_URL for the staging/default slot).
+//   Safety: if .env.local has ZDR_PROD_SUPABASE_URL and the chosen ref matches it, up/baseline refuse
+//   without --prod-confirm. Connection strings are read but NEVER printed.
 //
 // psql: found via $PSQL, else `psql` on PATH, else the Windows default C:\Program Files\PostgreSQL\17\bin\psql.exe.
 //
-// EXAMPLES
-//   node scripts/migrate.mjs status   --db "$DB_URL"
-//   node scripts/migrate.mjs baseline --through 133 --db "$DB_URL" --yes   # existing DB at migration 133
-//   node scripts/migrate.mjs up       --db "$DB_URL" --yes                 # apply 134+ and record them
+// EXAMPLES  (with STAGING_DB_URL / PROD_DB_URL set in .env.local)
+//   node scripts/migrate.mjs status                         # staging: applied vs pending
+//   node scripts/migrate.mjs baseline --through 133 --yes   # staging: one-time baseline of an existing DB
+//   node scripts/migrate.mjs up --yes                       # staging: apply pending + record
+//   node scripts/migrate.mjs up --yes --prod-confirm        # PRODUCTION: apply pending + record
 
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -73,7 +77,7 @@ function psqlQuery(url, sql) {
       encoding: "utf8",
     });
   } catch (e) {
-    fail(`psql failed. Is psql installed and the --db connection string correct?\n${e.stderr || e.message || e}`);
+    fail(`psql failed (is psql installed and the connection string correct?):\n${redact(e.stderr || e.message || String(e))}`);
   }
 }
 // Run a whole .sql file (psql output streams to the console).
@@ -95,19 +99,51 @@ function refOf(s) {
   if (m) return m[1].toLowerCase();
   return null;
 }
-function prodRef() {
+// Parse .env.local once into {KEY: value}. Values may be DB connection strings holding the DB
+// password, so they are read here but NEVER printed (see redact()).
+let _env = null;
+function envLocal() {
+  if (_env) return _env;
+  _env = {};
   try {
-    const txt = readFileSync(join(REPO, ".env.local"), "utf8");
-    const m = txt.match(/^\s*ZDR_PROD_SUPABASE_URL\s*=\s*(.+)\s*$/m);
-    if (m) return refOf(m[1].trim().replace(/^["']|["']$/g, ""));
+    for (const raw of readFileSync(join(REPO, ".env.local"), "utf8").split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line || line.startsWith("#")) continue;
+      const eq = line.indexOf("=");
+      if (eq < 0) continue;
+      const k = line.slice(0, eq).trim();
+      let v = line.slice(eq + 1).trim();
+      if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) v = v.slice(1, -1);
+      _env[k] = v;
+    }
   } catch {
     /* no .env.local — fine */
   }
-  return null;
+  return _env;
 }
+// Strip the password out of any postgres URL before printing — defence against leaking it in errors.
+function redact(s) {
+  return s == null ? s : String(s).replace(/(postgres(?:ql)?:\/\/[^:/\s]+:)[^@\s]+@/gi, "$1***@");
+}
+function prodRef() {
+  const v = envLocal().ZDR_PROD_SUPABASE_URL || process.env.ZDR_PROD_SUPABASE_URL;
+  return v ? refOf(v) : null;
+}
+// Resolve the target connection string. Precedence:
+//   1. --db <url>                      2. --prod-confirm/--prod -> PROD_DB_URL
+//   3. default -> STAGING_DB_URL, then DB_URL / DATABASE_URL (the staging/default slot).
+// (2-3 read from .env.local or the environment.) The string itself is never printed.
 function requireUrl() {
-  const u = val("db") || process.env.DB_URL || process.env.DATABASE_URL;
-  if (!u) fail('No database URL. Pass --db "postgresql://..." or set DB_URL (use the STAGING pooler string).');
+  const cli = val("db");
+  if (cli) return cli;
+  const env = envLocal();
+  if (has("prod-confirm") || has("prod")) {
+    const u = env.PROD_DB_URL || process.env.PROD_DB_URL;
+    if (!u) fail("No PROD_DB_URL in .env.local (or environment). Add it, or pass --db.");
+    return u;
+  }
+  const u = env.STAGING_DB_URL || process.env.STAGING_DB_URL || process.env.DB_URL || process.env.DATABASE_URL;
+  if (!u) fail("No STAGING_DB_URL in .env.local. Add STAGING_DB_URL (and PROD_DB_URL), or pass --db / set DB_URL.");
   return u;
 }
 function guardTarget(url) {
@@ -258,20 +294,25 @@ function printHelp() {
   console.log(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\nimport ")[0].replace(/^\/\/ ?/gm, ""));
 }
 
-switch (CMD) {
-  case "status":
-    cmdStatus();
-    break;
-  case "up":
-    cmdUp();
-    break;
-  case "baseline":
-    cmdBaseline();
-    break;
-  case "help":
-  case "--help":
-    printHelp();
-    break;
-  default:
-    fail(`Unknown command '${CMD}'. Try: status | up | baseline | help`);
+try {
+  switch (CMD) {
+    case "status":
+      cmdStatus();
+      break;
+    case "up":
+      cmdUp();
+      break;
+    case "baseline":
+      cmdBaseline();
+      break;
+    case "help":
+    case "--help":
+      printHelp();
+      break;
+    default:
+      fail(`Unknown command '${CMD}'. Try: status | up | baseline | help`);
+  }
+} catch (e) {
+  // Any unexpected throw (e.g. a psql failure mid-apply) — sanitize before printing.
+  fail(redact(e.stderr || e.message || String(e)));
 }
