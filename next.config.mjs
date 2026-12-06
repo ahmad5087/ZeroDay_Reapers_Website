@@ -24,9 +24,14 @@ const R2 = "https://*.r2.cloudflarestorage.com";
 const WEB3FORMS = "https://api.web3forms.com";
 const uniq = (arr) => [...new Set(arr.filter(Boolean))].join(" ");
 
+// React + Turbopack use eval() in DEVELOPMENT only (for HMR / reconstructing callstacks); production
+// never does. `next dev` is broken by a CSP without 'unsafe-eval', so allow it in dev only. On Vercel
+// NODE_ENV is "production", so the deployed script-src is unchanged (no 'unsafe-eval' in prod).
+const DEV = process.env.NODE_ENV !== "production";
+
 const CSP = [
   "default-src 'self'",
-  `script-src ${uniq(["'self'", "'unsafe-inline'", TURNSTILE, UMAMI])}`,
+  `script-src ${uniq(["'self'", "'unsafe-inline'", DEV && "'unsafe-eval'", TURNSTILE, UMAMI])}`,
   `style-src ${uniq(["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"])}`,
   `img-src ${uniq(["'self'", "data:", "blob:", "https:"])}`,
   `font-src ${uniq(["'self'", "data:", "https://fonts.gstatic.com"])}`,
