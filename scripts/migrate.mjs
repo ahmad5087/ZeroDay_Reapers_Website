@@ -8,7 +8,9 @@
 //   status                 Show which migrations are applied vs pending on the target DB (also flags
 //                          any applied migration whose file changed since — checksum drift).
 //   up [--yes]             Apply every PENDING migration in order and record each in the ledger.
-//                          Without --yes it's a DRY RUN (prints what it would do).
+//                          Without --yes it's a DRY RUN (prints what it would do). Refuses to run when
+//                          the ledger is EMPTY but the DB already has tables (baseline it first);
+//                          override with --force-fresh only for a brand-new empty DB.
 //   baseline [--yes]       Mark migrations as ALREADY APPLIED *without running them* — for an existing
 //                          database that already has the schema. Choose the set with:
 //                            --through <ver>     mark the base schema + every migration up to <ver>
@@ -17,6 +19,10 @@
 //                            --versions a,b,c    mark exactly these (plus 'schema'); use when a DB has
 //                                                GAPS (some later migrations not yet run).
 //                          With neither, baselines ALL known migrations (DB assumed fully current).
+//   apply-file <path>      Run a raw .sql FILE against the target through psql, WITHOUT touching the
+//                          ledger — for a one-off repair/backfill. Each statement autocommits and
+//                          ON_ERROR_STOP halts on the first error; add --single-txn to wrap it all
+//                          in one transaction (rolls back entirely on any error).
 //
 // TARGET DATABASE (never production unless you mean it)
 //   Easiest: put your Session-pooler strings (STAGING.md Step 1.3) in .env.local (gitignored):
@@ -235,6 +241,24 @@ function cmdUp() {
   const url = requireUrl();
   guardTarget(url);
   const applied = appliedMap(url);
+  // Footgun guard: an EMPTY ledger on a database that already has application tables means someone is
+  // about to re-run the entire history against an existing DB (re-applies old create-or-replace defs,
+  // can hit data-constraint errors). That is never what you want — baseline the existing state first.
+  if (applied.size === 0 && !has("force-fresh")) {
+    const populated = psqlQuery(url, "select (to_regclass('public.profiles') is not null)::text;").trim();
+    if (populated === "true" || populated === "t") {
+      fail(
+        "The ledger is empty, but this database already has application tables (public.profiles exists).\n" +
+          "This looks like an EXISTING database — re-running every migration here is dangerous.\n" +
+          "Record what is already applied first, then apply only what is new:\n" +
+          "  node scripts/migrate.mjs baseline --through <N> --yes" +
+          (has("prod-confirm") ? " --prod-confirm" : "") +
+          "\n  node scripts/migrate.mjs up --yes" +
+          (has("prod-confirm") ? " --prod-confirm" : "") +
+          "\n(If this really is a brand-new empty DB you want built from scratch, pass --force-fresh.)"
+      );
+    }
+  }
   const pending = migrations().filter((m) => !applied.has(m.version));
   if (!pending.length) {
     console.log("Up to date — nothing to apply.");
@@ -290,6 +314,19 @@ function cmdBaseline() {
   console.log(`\nBaselined ${target.length} migration(s). Run \`status\` to confirm.`);
 }
 
+function cmdApplyFile() {
+  const positionals = ARGV.filter((a) => !a.startsWith("--"));
+  const rel = positionals[1];
+  if (!rel) fail("apply-file needs a path, e.g. apply-file supabase/_restore_reverted.sql");
+  const file = resolve(REPO, rel);
+  if (!existsSync(file)) fail(`File not found: ${file}`);
+  const url = requireUrl();
+  guardTarget(url);
+  console.log(`\n==> applying ${rel} (raw; ledger NOT modified)`);
+  psqlFile(url, file, { singleTxn: has("single-txn") });
+  console.log(`\nApplied ${rel}.`);
+}
+
 function printHelp() {
   console.log(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\nimport ")[0].replace(/^\/\/ ?/gm, ""));
 }
@@ -305,12 +342,15 @@ try {
     case "baseline":
       cmdBaseline();
       break;
+    case "apply-file":
+      cmdApplyFile();
+      break;
     case "help":
     case "--help":
       printHelp();
       break;
     default:
-      fail(`Unknown command '${CMD}'. Try: status | up | baseline | help`);
+      fail(`Unknown command '${CMD}'. Try: status | up | baseline | apply-file | help`);
   }
 } catch (e) {
   // Any unexpected throw (e.g. a psql failure mid-apply) — sanitize before printing.
